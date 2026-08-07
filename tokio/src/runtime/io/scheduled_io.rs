@@ -205,7 +205,23 @@ impl ScheduledIo {
     /// - `f`: a closure returning a new readiness value given the previous
     ///   readiness.
     pub(super) fn set_readiness(&self, tick_op: Tick, f: impl Fn(Ready) -> Ready) {
-        let res = self.readiness.fetch_update(AcqRel, Acquire, |curr| {
+        // This is `fetch_update(AcqRel, Acquire, ..)` written out, so that each
+        // turn of the CAS loop can be traced. `fetch_update` is exactly this
+        // loop, but it lives in core and cannot be instrumented from here, and
+        // on 32-bit PowerPC this call never returns — the readiness word is
+        // still zero afterwards and no syscall is ever made.
+        //
+        // Tracing every iteration of a livelocked loop would bury the console,
+        // so only the first few print. Note that an `eprintln!` inside the loop
+        // is itself a perturbation: it takes a lock and issues a write, either
+        // of which can hide a failure that depends on the loop staying tight.
+        // The `atomic` stage of nettest exercises the same primitives with
+        // nothing in the loop at all, and that is the measurement to trust.
+        const CAS_TRACE_LIMIT: u32 = 10;
+
+        let mut curr = self.readiness.load(Acquire);
+        let mut iter: u32 = 0;
+        let res = loop {
             // If the io driver is shut down, then you are only allowed to clear readiness.
             debug_assert!(SHUTDOWN.unpack(curr) == 0 || matches!(tick_op, Tick::Clear(_)));
 
@@ -214,13 +230,39 @@ impl ScheduledIo {
 
             let new_tick = match tick_op {
                 // Trying to clear readiness with an old event!
-                Tick::Clear(t) if tick as u8 != t => return None,
+                Tick::Clear(t) if tick as u8 != t => break Err(curr),
                 Tick::Clear(t) => t as usize,
                 Tick::Set => tick.wrapping_add(1) % MAX_TICK,
             };
             let ready = Ready::from_usize(READINESS.unpack(curr));
-            Some(TICK.pack(new_tick, f(ready).as_usize()))
-        });
+            let next = TICK.pack(new_tick, f(ready).as_usize());
+
+            if iter < CAS_TRACE_LIMIT {
+                ppcdbg!(
+                    "scheduled_io {:p}: CAS #{} curr={:#010x} next={:#010x} entering",
+                    self,
+                    iter,
+                    curr,
+                    next
+                );
+            }
+            let cas = self.readiness.compare_exchange_weak(curr, next, AcqRel, Acquire);
+            if iter < CAS_TRACE_LIMIT {
+                ppcdbg!("scheduled_io {:p}: CAS #{} -> {:?}", self, iter, cas);
+            } else if iter == CAS_TRACE_LIMIT {
+                ppcdbg!(
+                    "scheduled_io {:p}: CAS still retrying past #{}, further turns not traced",
+                    self,
+                    CAS_TRACE_LIMIT
+                );
+            }
+
+            match cas {
+                Ok(prev) => break Ok(prev),
+                Err(actual) => curr = actual,
+            }
+            iter = iter.wrapping_add(1);
+        };
         ppcdbg!(
             "scheduled_io {:p}: set_readiness({:?}) {:?} -> now raw={:#x} ready={:?} tick={}",
             self,
