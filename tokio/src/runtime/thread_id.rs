@@ -22,7 +22,7 @@ impl ThreadId {
                 None => exhausted(),
             };
 
-            match NEXT_ID.compare_exchange_weak(last, id, Relaxed, Relaxed) {
+            match NEXT_ID.compare_exchange(last, id, Relaxed, Relaxed) {
                 Ok(_) => return ThreadId(NonZeroU64::new(id).unwrap()),
                 Err(id) => last = id,
             }

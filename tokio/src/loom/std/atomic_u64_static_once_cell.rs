@@ -34,6 +34,23 @@ impl StaticAtomicU64 {
         prev
     }
 
+    pub(crate) fn compare_exchange(
+        &self,
+        current: u64,
+        new: u64,
+        _success: Ordering,
+        _failure: Ordering,
+    ) -> Result<u64, u64> {
+        let mut lock = self.inner().lock();
+
+        if *lock == current {
+            *lock = new;
+            Ok(current)
+        } else {
+            Err(*lock)
+        }
+    }
+
     pub(crate) fn compare_exchange_weak(
         &self,
         current: u64,

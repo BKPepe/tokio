@@ -164,7 +164,7 @@ impl<T, S> Tx<T, S> {
 
             match chan
                 .tx_count
-                .compare_exchange_weak(tx_count, tx_count + 1, AcqRel, Acquire)
+                .compare_exchange(tx_count, tx_count + 1, AcqRel, Acquire)
             {
                 Ok(_) => return Some(Tx { inner: chan }),
                 Err(prev_count) => tx_count = prev_count,

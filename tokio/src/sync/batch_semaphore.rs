@@ -382,7 +382,7 @@ impl Semaphore {
         loop {
             let curr = curr_bits >> Self::PERMIT_SHIFT;
             let new = curr.saturating_sub(n);
-            match self.permits.compare_exchange_weak(
+            match self.permits.compare_exchange(
                 curr_bits,
                 (new << Self::PERMIT_SHIFT) | (curr_bits & Self::CLOSED),
                 AcqRel,

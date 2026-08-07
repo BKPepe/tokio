@@ -1535,7 +1535,7 @@ impl State {
             // TODO: This could be `Release`, followed by an `Acquire` fence *if*
             // the `RX_TASK_SET` flag is set. However, `loom` does not support
             // fences yet.
-            match cell.compare_exchange_weak(
+            match cell.compare_exchange(
                 state,
                 state | VALUE_SENT,
                 Ordering::AcqRel,

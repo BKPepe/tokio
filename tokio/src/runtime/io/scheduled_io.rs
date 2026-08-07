@@ -205,7 +205,23 @@ impl ScheduledIo {
     /// - `f`: a closure returning a new readiness value given the previous
     ///   readiness.
     pub(super) fn set_readiness(&self, tick_op: Tick, f: impl Fn(Ready) -> Ready) {
-        let _ = self.readiness.fetch_update(AcqRel, Acquire, |curr| {
+        // This is `fetch_update(AcqRel, Acquire, ..)` written out with the
+        // strong compare-exchange instead of the weak one `fetch_update` uses
+        // internally.
+        //
+        // On powerpc-unknown-linux-musl (e500v2) the weak form never succeeds.
+        // LLVM emits the release barrier between the `lwarx` and the `stwcx.`,
+        // inside the reservation window, and on that core the barrier clears
+        // the reservation, so the store-conditional always fails. The strong
+        // form survives because its retry re-reserves after the barrier; the
+        // weak form has no retry, so `fetch_update` spins forever and the
+        // reactor never records readiness for the first event it receives.
+        //
+        // The two forms are otherwise equivalent here, and this cell sees
+        // little contention, so the weak form buys nothing measurable.
+        // See tokio-rs/tokio#8352.
+        let mut curr = self.readiness.load(Acquire);
+        loop {
             // If the io driver is shut down, then you are only allowed to clear readiness.
             debug_assert!(SHUTDOWN.unpack(curr) == 0 || matches!(tick_op, Tick::Clear(_)));
 
@@ -214,13 +230,21 @@ impl ScheduledIo {
 
             let new_tick = match tick_op {
                 // Trying to clear readiness with an old event!
-                Tick::Clear(t) if tick as u8 != t => return None,
+                Tick::Clear(t) if tick as u8 != t => return,
                 Tick::Clear(t) => t as usize,
                 Tick::Set => tick.wrapping_add(1) % MAX_TICK,
             };
             let ready = Ready::from_usize(READINESS.unpack(curr));
-            Some(TICK.pack(new_tick, f(ready).as_usize()))
-        });
+            let next = TICK.pack(new_tick, f(ready).as_usize());
+
+            match self
+                .readiness
+                .compare_exchange(curr, next, AcqRel, Acquire)
+            {
+                Ok(_) => return,
+                Err(actual) => curr = actual,
+            }
+        }
     }
 
     /// Notifies all pending waiters that have registered interest in `ready`.

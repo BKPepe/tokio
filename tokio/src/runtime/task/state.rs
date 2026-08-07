@@ -368,7 +368,7 @@ impl State {
         //
         // Given this, there is no risk if this operation is reordered.
         self.val
-            .compare_exchange_weak(
+            .compare_exchange(
                 INITIAL_STATE,
                 (INITIAL_STATE - REF_ONE) & !JOIN_INTEREST,
                 Release,

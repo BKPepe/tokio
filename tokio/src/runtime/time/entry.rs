@@ -187,7 +187,7 @@ impl StateCell {
                 break Err(cur_state);
             }
 
-            match self.state.compare_exchange_weak(
+            match self.state.compare_exchange(
                 cur_state,
                 STATE_PENDING_FIRE,
                 Ordering::AcqRel,
@@ -256,7 +256,7 @@ impl StateCell {
                 return Err(());
             }
 
-            match self.state.compare_exchange_weak(
+            match self.state.compare_exchange(
                 prior,
                 new_timestamp,
                 Ordering::AcqRel,

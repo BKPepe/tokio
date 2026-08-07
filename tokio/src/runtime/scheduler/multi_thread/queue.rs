@@ -283,7 +283,7 @@ impl<T> Local<T> {
         if self
             .inner
             .head
-            .compare_exchange_weak(pack(head, head), pack(tail, tail), Release, Relaxed)
+            .compare_exchange(pack(head, head), pack(tail, tail), Release, Relaxed)
             .is_err()
         {
             // We failed to claim the tasks, losing the race. Return out of
@@ -387,7 +387,7 @@ impl<T> Local<T> {
             let res = self
                 .inner
                 .head
-                .compare_exchange_weak(head, next, AcqRel, Acquire);
+                .compare_exchange(head, next, AcqRel, Acquire);
 
             match res {
                 Ok(_) => break real as usize & MASK,
@@ -503,7 +503,7 @@ impl<T> Steal<T> {
             let res = self
                 .0
                 .head
-                .compare_exchange_weak(prev_packed, next_packed, AcqRel, Acquire);
+                .compare_exchange(prev_packed, next_packed, AcqRel, Acquire);
 
             match res {
                 Ok(_) => break n,
@@ -552,7 +552,7 @@ impl<T> Steal<T> {
             let res = self
                 .0
                 .head
-                .compare_exchange_weak(prev_packed, next_packed, AcqRel, Acquire);
+                .compare_exchange(prev_packed, next_packed, AcqRel, Acquire);
 
             match res {
                 Ok(_) => return n,

@@ -1120,7 +1120,7 @@ impl<T> WeakSender<T> {
             match self
                 .shared
                 .num_tx
-                .compare_exchange_weak(tx_count, tx_count + 1, Relaxed, Acquire)
+                .compare_exchange(tx_count, tx_count + 1, Relaxed, Acquire)
             {
                 Ok(_) => {
                     return Some(Sender {
