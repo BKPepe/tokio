@@ -335,14 +335,20 @@ impl Core {
     }
 
     fn next_task(&mut self, handle: &Handle) -> Option<Notified> {
-        if self.tick % self.global_queue_interval == 0 {
+        let task = if self.tick % self.global_queue_interval == 0 {
             handle
                 .next_remote_task()
                 .or_else(|| self.next_local_task(handle))
         } else {
             self.next_local_task(handle)
                 .or_else(|| handle.next_remote_task())
-        }
+        };
+        ppcdbg!(
+            "sched: next_task(tick={}) -> {}",
+            self.tick,
+            if task.is_some() { "task" } else { "none" }
+        );
+        task
     }
 
     fn next_local_task(&mut self, handle: &Handle) -> Option<Notified> {
@@ -725,10 +731,15 @@ impl Schedule for Arc<Handle> {
                 // If `None`, the runtime is shutting down, so there is no need
                 // to schedule the task.
                 if let Some(core) = core.as_mut() {
+                    ppcdbg!("sched: schedule() local push");
                     core.push_task(self, task);
+                } else {
+                    ppcdbg!("sched: schedule() DROPPED, core is None (shutting down)");
                 }
             }
             _ => {
+                ppcdbg!("sched: schedule() remote push + unpark");
+
                 // Track that a task was scheduled from **outside** of the runtime.
                 self.shared.scheduler_metrics.inc_remote_schedule_count();
 
@@ -786,6 +797,7 @@ impl Wake for Handle {
     /// Wake by reference
     fn wake_by_ref(arc_self: &Arc<Self>) {
         let already_woken = arc_self.shared.woken.swap(true, Release);
+        ppcdbg!("sched: Handle::wake_by_ref already_woken={already_woken}");
 
         if !already_woken {
             use scheduler::Context::CurrentThread;
@@ -793,8 +805,11 @@ impl Wake for Handle {
             // If we are already running on the runtime, then it's not required to wake up the
             // runtime.
             context::with_scheduler(|maybe_cx| match maybe_cx {
-                Some(CurrentThread(cx)) if Arc::ptr_eq(arc_self, &cx.handle) => {}
+                Some(CurrentThread(cx)) if Arc::ptr_eq(arc_self, &cx.handle) => {
+                    ppcdbg!("sched: wake_by_ref on-runtime, no unpark");
+                }
                 _ => {
+                    ppcdbg!("sched: wake_by_ref off-runtime, unparking driver");
                     arc_self.driver.unpark();
                 }
             });

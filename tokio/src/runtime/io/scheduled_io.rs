@@ -205,7 +205,7 @@ impl ScheduledIo {
     /// - `f`: a closure returning a new readiness value given the previous
     ///   readiness.
     pub(super) fn set_readiness(&self, tick_op: Tick, f: impl Fn(Ready) -> Ready) {
-        let _ = self.readiness.fetch_update(AcqRel, Acquire, |curr| {
+        let res = self.readiness.fetch_update(AcqRel, Acquire, |curr| {
             // If the io driver is shut down, then you are only allowed to clear readiness.
             debug_assert!(SHUTDOWN.unpack(curr) == 0 || matches!(tick_op, Tick::Clear(_)));
 
@@ -221,6 +221,15 @@ impl ScheduledIo {
             let ready = Ready::from_usize(READINESS.unpack(curr));
             Some(TICK.pack(new_tick, f(ready).as_usize()))
         });
+        ppcdbg!(
+            "scheduled_io {:p}: set_readiness({:?}) {:?} -> now raw={:#x} ready={:?} tick={}",
+            self,
+            tick_op,
+            res,
+            self.readiness.load(Acquire),
+            Ready::from_usize(READINESS.unpack(self.readiness.load(Acquire))),
+            TICK.unpack(self.readiness.load(Acquire))
+        );
     }
 
     /// Notifies all pending waiters that have registered interest in `ready`.
@@ -236,11 +245,21 @@ impl ScheduledIo {
     pub(super) fn wake(&self, ready: Ready) {
         let mut wakers = WakeList::new();
 
+        ppcdbg!("scheduled_io {self:p}: wake({ready:?}) taking waiters lock");
         let mut waiters = self.waiters.lock();
+        ppcdbg!(
+            "scheduled_io {:p}: wake({:?}) reader={} writer={} list_empty={}",
+            self,
+            ready,
+            waiters.reader.is_some(),
+            waiters.writer.is_some(),
+            waiters.list.is_empty()
+        );
 
         // check for AsyncRead slot
         if ready.is_readable() {
             if let Some(waker) = waiters.reader.take() {
+                ppcdbg!("scheduled_io {self:p}: taking reader waker");
                 wakers.push(waker);
             }
         }
@@ -248,6 +267,7 @@ impl ScheduledIo {
         // check for AsyncWrite slot
         if ready.is_writable() {
             if let Some(waker) = waiters.writer.take() {
+                ppcdbg!("scheduled_io {self:p}: taking writer waker");
                 wakers.push(waker);
             }
         }
@@ -282,7 +302,9 @@ impl ScheduledIo {
         // Release the lock before notifying
         drop(waiters);
 
+        ppcdbg!("scheduled_io {self:p}: wake_all() entering");
         wakers.wake_all();
+        ppcdbg!("scheduled_io {self:p}: wake_all() returned");
     }
 
     pub(super) fn ready_event(&self, interest: Interest) -> ReadyEvent {
@@ -309,6 +331,15 @@ impl ScheduledIo {
 
         let ready = direction.mask() & Ready::from_usize(READINESS.unpack(curr));
         let is_shutdown = SHUTDOWN.unpack(curr) != 0;
+        ppcdbg!(
+            "scheduled_io {:p}: poll_readiness({:?}) raw={:#x} stored={:?} mask={:?} -> {:?}",
+            self,
+            direction,
+            curr,
+            Ready::from_usize(READINESS.unpack(curr)),
+            direction.mask(),
+            ready
+        );
 
         if ready.is_empty() && !is_shutdown {
             // Update the task info

@@ -519,6 +519,11 @@ compile_error!("The `schedule-latency` feature is only currently supported on 64
 #[doc(hidden)]
 pub mod macros;
 
+// Temporary: reactor tracing for the 32-bit PowerPC deadlock. Declared here so
+// the `ppcdbg!` macro is in scope for every module below.
+#[macro_use]
+mod ppcdbg;
+
 cfg_fs! {
     pub mod fs;
 }

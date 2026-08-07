@@ -95,6 +95,7 @@ pub(super) enum Direction {
     Write,
 }
 
+#[derive(Debug)]
 pub(super) enum Tick {
     Set,
     Clear(u8),
@@ -185,6 +186,7 @@ impl Driver {
 
         // Block waiting for an event to happen, peeling out how many events
         // happened.
+        ppcdbg!("driver: poll(max_wait={max_wait:?}) entering");
         match self.poll.poll(events, max_wait) {
             Ok(()) => {}
             Err(ref e) if e.kind() == io::ErrorKind::Interrupted => {}
@@ -196,6 +198,8 @@ impl Driver {
             Err(e) => panic!("unexpected error when polling the I/O driver: {e:?}"),
         }
 
+        ppcdbg!("driver: poll returned {} event(s)", events.iter().count());
+
         // Process all the events that came in, dispatching appropriately
         let mut ready_count = 0;
         for event in events.iter() {
@@ -203,11 +207,19 @@ impl Driver {
 
             if token == TOKEN_WAKEUP {
                 // Nothing to do, the event is used to unblock the I/O driver
+                ppcdbg!("driver: event token=WAKEUP, discarded");
             } else if token == TOKEN_SIGNAL {
+                ppcdbg!("driver: event token=SIGNAL");
                 self.signal_ready = true;
             } else {
                 let ready = Ready::from_mio(event);
                 let ptr = super::EXPOSE_IO.from_exposed_addr(token.0);
+                ppcdbg!(
+                    "driver: event token={:#x} ready={:?} -> ScheduledIo {:p}",
+                    token.0,
+                    ready,
+                    ptr
+                );
 
                 // Safety: we ensure that the pointers used as tokens are not freed
                 // until they are both deregistered from mio **and** we know the I/O
@@ -216,7 +228,9 @@ impl Driver {
                 let io: &ScheduledIo = unsafe { &*ptr };
 
                 io.set_readiness(Tick::Set, |curr| curr | ready);
+                ppcdbg!("driver: set_readiness done for {ptr:p}, calling wake");
                 io.wake(ready);
+                ppcdbg!("driver: wake returned for {ptr:p}");
 
                 ready_count += 1;
             }

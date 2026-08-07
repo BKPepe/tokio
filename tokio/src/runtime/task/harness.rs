@@ -68,7 +68,18 @@ impl RawTask {
     pub(super) fn wake_by_val(&self) {
         use super::state::TransitionToNotifiedByVal;
 
-        match self.state().transition_to_notified_by_val() {
+        let transition = self.state().transition_to_notified_by_val();
+        ppcdbg!(
+            "task {:p}: wake_by_val -> {} (state now {:?})",
+            self.state(),
+            match &transition {
+                TransitionToNotifiedByVal::Submit => "Submit",
+                TransitionToNotifiedByVal::Dealloc => "Dealloc",
+                TransitionToNotifiedByVal::DoNothing => "DoNothing",
+            },
+            self.state()
+        );
+        match transition {
             TransitionToNotifiedByVal::Submit => {
                 // The caller has given us a ref-count, and the transition has
                 // created a new ref-count, so we now hold two. We turn the new
@@ -96,7 +107,17 @@ impl RawTask {
     pub(super) fn wake_by_ref(&self) {
         use super::state::TransitionToNotifiedByRef;
 
-        match self.state().transition_to_notified_by_ref() {
+        let transition = self.state().transition_to_notified_by_ref();
+        ppcdbg!(
+            "task {:p}: wake_by_ref -> {} (state now {:?})",
+            self.state(),
+            match &transition {
+                TransitionToNotifiedByRef::Submit => "Submit",
+                TransitionToNotifiedByRef::DoNothing => "DoNothing",
+            },
+            self.state()
+        );
+        match transition {
             TransitionToNotifiedByRef::Submit => {
                 // The transition above incremented the ref-count for a new task
                 // and the caller also holds a ref-count. The caller's ref-count
